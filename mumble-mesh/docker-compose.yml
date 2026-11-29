@@ -28,9 +28,9 @@ services:
       - "64738:64738/tcp"
       - "64738:64738/udp"
     environment:
-      MUMBLE_SUPERUSER_PASSWORD: ${MUMBLE_SUPERUSER_PASSWORD:?set in .env}
+      MUMBLE_SUPERUSER_PASSWORD: ${MUMBLE_SUPERUSER_PASSWORD:?no .env here - run scripts/setup-node.sh first, see README Quick start}
       MUMBLE_CONFIG_SERVER_PASSWORD: ${MUMBLE_SERVER_PASSWORD:-}
-      MUMBLE_CONFIG_REGISTER_NAME: ${MESH_NAME:-radiomesh}-${NODE_NAME}
+      MUMBLE_CONFIG_REGISTER_NAME: ${MESH_NAME:-radiomesh}-${NODE_NAME:?no .env here - run scripts/setup-node.sh first, see README Quick start}
       MUMBLE_CONFIG_WELCOMETEXT: '"Connected to <b>${MESH_NAME:-radiomesh}</b> node <b>${NODE_NAME}</b>. Rooms are shared with every node in the mesh."'
       MUMBLE_CONFIG_USERS: ${MUMBLE_MAX_USERS:-200}
       # Bridge bots from each peer arrive from that peer's single NetBird IP,
@@ -102,7 +102,7 @@ services:
     network_mode: host
     environment:
       DNS_SERVER_DOMAIN: ${NODE_NAME}-dns
-      DNS_SERVER_ADMIN_PASSWORD: ${TECHNITIUM_PASSWORD:?set in .env}
+      DNS_SERVER_ADMIN_PASSWORD: ${TECHNITIUM_PASSWORD:?no .env here - run scripts/setup-node.sh first, see README Quick start}
       # These two only apply on first start; change later in the web console.
       DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES: ${TECHNITIUM_WEB_ADDRESSES:-127.0.0.1}
       DNS_SERVER_RECURSION: UseSpecifiedNetworkACL

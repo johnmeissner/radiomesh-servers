@@ -377,6 +377,19 @@ Watch it with `docker compose logs -f dns-sync | grep -i netbird`. Set
   bash tests/test_cert_flow.sh       # acme + reload flow, with stand-ins for acme.sh/yq
   ```
 
+## Troubleshooting
+
+* **`required variable MUMBLE_SUPERUSER_PASSWORD is missing a value`** (with "NODE_NAME
+  is not set" warnings): there's no `.env` in the project folder. Run setup first:
+  `scripts/setup-node.sh --name rn1 --first … --up` on the node, or `scripts/deploy.sh`
+  from your workstation. If `.env` exists, run `docker compose` as the same user that
+  ran setup, because the file is mode 600.
+* **dns-sync log says `waiting for NetBird (wt0)`**: the NetBird container hasn't joined.
+  Check `docker compose logs netbird`; usually `NB_SETUP_KEY` is empty or expired.
+* **A new node says `waiting for a seed … to hand over mesh.yaml`**: it can't reach the
+  seed's TCP 7380 over NetBird (policy, or wrong `--seed` IP), or its `MESH_SECRET` doesn't
+  match (the seed's log says so).
+
 ## Limits worth knowing
 
 * **Remote speakers appear as the bot.** Users on rn2 see `[link]rn1.radio` talking,
