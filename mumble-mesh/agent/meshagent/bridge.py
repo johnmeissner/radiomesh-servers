@@ -43,6 +43,7 @@ FRAME_BYTES = RATE * FRAME_MS // 1000 * 2  # 16-bit mono
 PREBUFFER = FRAME_BYTES * 2               # 40 ms jitter buffer before playout
 MAX_BUFFER = FRAME_BYTES * 15             # drop audio older than 300 ms
 IDLE_AFTER = 0.25                         # seconds without audio = speaker stopped
+CONNECT_TIMEOUT = float(os.environ.get("BRIDGE_CONNECT_TIMEOUT", "30"))  # handshake + server sync
 TEXT_PER_TICK = 4                         # text messages per peer per second (server limit raised to match)
 TEXT_MAX_AGE = 120                        # seconds; older queued chat is dropped
 
@@ -94,6 +95,7 @@ class ManagedClient:
         m.start()
         self.m = m
         self.connected_once = False
+        self.started_at = time.monotonic()
 
     def stop(self):
         if self.m is not None:
@@ -105,11 +107,23 @@ class ManagedClient:
 
     def tick(self):
         """Called by the supervisor ~every second (always from the main thread)."""
-        dead = (self.m is None or not self.m.is_alive()
-                or self.m.connected in (PYMUMBLE_CONN_STATE_NOT_CONNECTED, PYMUMBLE_CONN_STATE_FAILED))
+        dead, why = False, ""
+        if self.m is None:
+            dead = True
+        elif not self.m.is_alive() or self.m.connected == PYMUMBLE_CONN_STATE_FAILED:
+            dead, why = True, "lost" if self.connected_once else "failed"
+        elif self.m.connected != PYMUMBLE_CONN_STATE_CONNECTED:
+            # pymumble says NOT_CONNECTED until the TCP+TLS handshake is done and
+            # AUTHENTICATING until the server has sent its state: on a slow or busy
+            # server that can take seconds. Only give up after a real timeout, or if
+            # an established connection dropped.
+            if self.connected_once:
+                dead, why = True, "lost"
+            elif time.monotonic() - self.started_at > CONNECT_TIMEOUT:
+                dead, why = True, f"timed out after {CONNECT_TIMEOUT:.0f}s"
         if dead:
             if self.m is not None:
-                log.warning("[%s] connection to %s lost", self.label, self.host)
+                log.warning("[%s] connection to %s %s", self.label, self.host, why)
                 self.stop()
                 self.next_try = time.monotonic() + self.backoff
                 self.backoff = min(self.backoff * 2, 30)
