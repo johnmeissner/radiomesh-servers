@@ -122,9 +122,35 @@ def _self_test(st: dict):
             hint = "  <- NODE_LAN_IP is empty: Technitium won't listen on the LAN" if label == "LAN" else ""
             print(f"  {label:<8} -{hint}")
             continue
-        mumble = probe(ip, int(me.get("mumble_port", 64738)), timeout=2) is not None
+        port = int(me.get("mumble_port", 64738))
+        mumble = probe(ip, port, timeout=2) is not None
+        ping = mumble_ping(ip, port)
         dns = dns_answers(ip, st.get("fqdn", "mumble.radiomesh.me"), timeout=2)
-        print(f"  {label:<8} {ip:<16} mumble {'ok' if mumble else 'FAIL'}   dns {'ok' if dns else 'FAIL'}"
+        print(f"  {label:<8} {ip:<16} mumble tcp {'ok' if mumble else 'FAIL'}  udp {'ok' if ping else 'FAIL'}"
+              f"   dns {'ok' if dns else 'FAIL'}"
               + ("   (public DNS isn't served by design)" if label == "public" and not dns else ""))
     if me.get("listen"):
         print("  technitium listens on:", ", ".join(me["listen"]))
+
+
+def mumble_ping(ip: str, port: int = 64738, timeout: float = 2.0):
+    """Mumble's UDP ping (what client server lists use for 'online' and user
+    counts). Returns (users, max_users) or None if there's no answer."""
+    import os
+    import socket
+    import struct
+
+    ident = os.urandom(8)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(b"\0\0\0\0" + ident, (ip, port))
+        data, _ = s.recvfrom(64)
+        if len(data) >= 24 and data[4:12] == ident:
+            users, max_users = struct.unpack(">II", data[12:20])
+            return users, max_users
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return None
