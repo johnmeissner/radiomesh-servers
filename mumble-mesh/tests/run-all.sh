@@ -16,6 +16,7 @@ echo "unit"
 run membership        python3 tests/test_membership.py
 run dns               python3 tests/test_dns.py
 run technitium        python3 tests/test_technitium_client.py
+run local-routes      python3 tests/test_local_routes.py
 run cert-flow         bash tests/test_cert_flow.sh
 run deploy            bash tests/test_deploy.sh
 echo "live agents"

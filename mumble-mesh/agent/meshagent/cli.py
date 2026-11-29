@@ -131,6 +131,11 @@ def _self_test(st: dict):
               + ("   (public DNS isn't served by design)" if label == "public" and not dns else ""))
     if me.get("listen"):
         print("  technitium listens on:", ", ".join(me["listen"]))
+    if me.get("local_rules_error"):
+        print("  local clients bypass NetBird: ERROR", me["local_rules_error"])
+    elif me.get("local_rules") is not None:
+        print("  local clients bypass NetBird:", ", ".join(me["local_rules"]) or
+              "- (NODE_LAN_CIDRS is empty)")
 
 
 def mumble_ping(ip: str, port: int = 64738, timeout: float = 2.0):

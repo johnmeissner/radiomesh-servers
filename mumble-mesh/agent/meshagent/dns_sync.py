@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +28,7 @@ from dataclasses import dataclass, field
 
 import requests
 
-from . import membership, netbird_dns, publicdns
+from . import localroutes, membership, netbird_dns, publicdns
 from .config import Mesh, Node, env, load, node_from_env
 
 log = logging.getLogger("dns-sync")
@@ -473,11 +474,14 @@ def main():
 
     reconciler = None
     if mesh.pdns_enabled:
-        cf = publicdns.Cloudflare(mesh.pdns_zone, token=env("CLOUDFLARE_API_TOKEN"),
-                                  zone_id=env("CLOUDFLARE_ZONE_ID"), api_key=env("CLOUDFLARE_API_KEY"),
-                                  email=env("CLOUDFLARE_EMAIL"),
-                                  api=env("CLOUDFLARE_API_URL", publicdns.API))
-        reconciler = publicdns.Reconciler(mesh, me, cf)
+        try:
+            cf = publicdns.Cloudflare(mesh.pdns_zone, token=env("CLOUDFLARE_API_TOKEN"),
+                                      zone_id=env("CLOUDFLARE_ZONE_ID"), api_key=env("CLOUDFLARE_API_KEY"),
+                                      email=env("CLOUDFLARE_EMAIL"),
+                                      api=env("CLOUDFLARE_API_URL", publicdns.API))
+            reconciler = publicdns.Reconciler(mesh, me, cf)
+        except publicdns.CloudflareError as e:
+            log.warning("public_dns is enabled but %s; this node won't manage Cloudflare records", e)
     nb = None
     if mesh.nbdns_enabled:
         token = env("NETBIRD_API_TOKEN")
@@ -507,9 +511,25 @@ def main():
         listen = [x.strip() for x in lst.split(",") if x.strip() and x.strip() != "off"]
     dns_fail: dict[str, int] = {}
     nudge = False
+    local_rules_on = env("LOCAL_ROUTES", "on").lower() not in ("off", "0", "false", "no")
+    local_prio = int(env("LOCAL_ROUTE_PRIORITY", "90"))
+    local_rules: list[str] = []
+    local_rules_err = ""
 
     while True:
         t0 = time.monotonic()
+
+        # ---- keep this site's client networks out of the NetBird tunnel
+        if local_rules_on:
+            try:
+                localroutes.reconcile(self_node.lan_cidrs, mesh.netbird_cidr, local_prio)
+                local_rules = localroutes.current(local_prio)
+                local_rules_err = ""
+            except (RuntimeError, OSError, subprocess.CalledProcessError, ValueError) as e:
+                msg = getattr(e, "stderr", "") or str(e)
+                if msg != local_rules_err:
+                    log.warning("could not manage local routing rules: %s", msg.strip())
+                local_rules_err = msg
 
         # ---- membership
         if self_node.public_ip_auto and time.monotonic() >= next_ip_check:
@@ -648,7 +668,9 @@ def main():
                        "fqdn": mesh.fqdn,
                        "self": {"netbird_ip": self_node.netbird_ip, "lan_ip": self_node.lan_ip,
                                 "public_ip": self_node.public_ip, "mumble_port": self_node.mumble_port,
-                                "lan_cidrs": self_node.lan_cidrs, "listen": listen},
+                                "lan_cidrs": self_node.lan_cidrs, "listen": listen,
+                                "local_rules": local_rules if local_rules_on else None,
+                                "local_rules_error": local_rules_err.strip()},
                        "health": {k: {"up": v.up, "rtt_ms": round(v.rtt * 1000, 1)}
                                   for k, v in health.items()},
                        "records": {k: json.loads(v) for k, v in published.items()}}, f)

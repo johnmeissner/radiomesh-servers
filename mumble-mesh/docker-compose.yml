@@ -84,6 +84,9 @@ services:
     <<: *agent
     command: ["dns-sync"]
     network_mode: host   # sees NetBird's wt0, probes peers, reaches Technitium on 127.0.0.1
+    # keeps an `ip rule` per NODE_LAN_CIDRS range so this site's clients are
+    # answered via the LAN, never via a NetBird route that happens to cover them
+    cap_add: [NET_ADMIN]
     volumes:
       - ./config:/config           # rw: a new node writes the mesh.yaml it fetches from its seed
       - mesh-state:/state          # members + rooms learned from the mesh

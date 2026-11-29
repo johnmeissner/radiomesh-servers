@@ -297,6 +297,19 @@ Technitium only serves your LANs and NetBird, so **don't** open 53 to the intern
 The web console listens only on `TECHNITIUM_WEB_ADDRESSES` (default `127.0.0.1`).
 Recursion is limited to loopback, RFC1918 and NetBird ranges.
 
+**Local clients and NetBird routes.** If a NetBird route on a node covers one of that
+site's own client networks, the node's replies to those clients go into the NetBird tunnel
+and never arrive. That happens with a client VLAN the site router sends to the node, or
+with another site reusing the same range. LAN clients then can't connect, even though
+NetBird clients can. To prevent this, dns-sync keeps one policy rule per range in
+`NODE_LAN_CIDRS`: `ip rule add to <range> lookup main priority 90`. The rule sits ahead of
+NetBird's rules, so traffic to the site's clients always uses the normal LAN routing. It
+re-applies after reboots and NetBird restarts, and it follows changes to
+`NODE_LAN_CIDRS`. `status` lists the rules under "local clients bypass NetBird". So list
+**every** client network at the site in `NODE_LAN_CIDRS`, for example
+`192.168.6.0/24,192.168.10.0/24`. That also gives those clients this node's LAN IP for
+`mumble.radiomesh.me`. Set `LOCAL_ROUTES=off` to turn the rules off.
+
 Mumble also uses host networking, so LAN, NetBird and internet clients reach port 64738
 directly instead of through Docker's port forwarding. That forwarding can be filtered for
 LAN traffic even when NetBird traffic gets through. As a result, the host's own firewall
@@ -422,6 +435,7 @@ cover it.
   python tests/test_dns.py && python tests/test_technitium_client.py
   python tests/test_public_dns.py    # vote rules + 3 live dns-sync agents vs a fake Cloudflare
   python tests/test_netbird_dns.py   # forwarder group rules + live agents vs a fake NetBird API
+  python tests/test_local_routes.py  # local-client routing rules against the real kernel (root)
   bash tests/test_cert_flow.sh       # acme + reload flow, with stand-ins for acme.sh/yq
   ```
 
@@ -439,6 +453,10 @@ cover it.
   the LAN. If the LAN IP is in 172.17–172.31, check `ip route get <client IP>`, and if it
   shows `docker0`/`br-…`, move Docker's ranges with `bip` and `default-address-pools` in
   `/etc/docker/daemon.json`.
+* **A LAN client on a different subnet than the node can't connect** (on the node,
+  `tcpdump -ni eth0 port 64738` shows the client's SYNs but no replies): add the client's
+  subnet to `NODE_LAN_CIDRS` and run `docker compose up -d dns-sync`. The node's replies
+  were going into a NetBird route; the local rule fixes that (see *DNS listener*).
 * **dns-sync log says `waiting for NetBird (wt0)`**: the NetBird container hasn't joined.
   Check `docker compose logs netbird`; usually `NB_SETUP_KEY` is empty or expired.
 * **A new node says `waiting for a seed … to hand over mesh.yaml`**: it can't reach the
