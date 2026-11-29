@@ -95,6 +95,7 @@ def status():
     print("health over NetBird:")
     for n, h in sorted(st.get("health", {}).items()):
         print(f"  {n:<10} {'up' if h['up'] else 'DOWN':<5} {h['rtt_ms']:.0f} ms")
+    _self_test(st)
     pd = st.get("public_dns") or {}
     if pd.get("votes"):
         print(f"public reachability votes (need {pd.get('quorum')}):")
@@ -102,3 +103,28 @@ def status():
             print(f"  {n:<10} up {v['up']}  down {v['down']}")
         if "records" in pd:
             print("cloudflare A records:", ", ".join(pd["records"]))
+
+
+def _self_test(st: dict):
+    """Mumble (TCP 64738) and DNS (UDP 53) on each of this node's own addresses,
+    tested from the node itself. Fails here = not listening (config); passes here
+    but a LAN client still can't connect = something between them (host firewall,
+    network). """
+    import socket
+
+    from .dns_sync import dns_answers, probe
+
+    me = st.get("self") or {}
+    addrs = [("NetBird", me.get("netbird_ip")), ("LAN", me.get("lan_ip")), ("public", me.get("public_ip"))]
+    print("self-test (from this node to its own addresses):")
+    for label, ip in addrs:
+        if not ip:
+            hint = "  <- NODE_LAN_IP is empty: Technitium won't listen on the LAN" if label == "LAN" else ""
+            print(f"  {label:<8} -{hint}")
+            continue
+        mumble = probe(ip, int(me.get("mumble_port", 64738)), timeout=2) is not None
+        dns = dns_answers(ip, st.get("fqdn", "mumble.radiomesh.me"), timeout=2)
+        print(f"  {label:<8} {ip:<16} mumble {'ok' if mumble else 'FAIL'}   dns {'ok' if dns else 'FAIL'}"
+              + ("   (public DNS isn't served by design)" if label == "public" and not dns else ""))
+    if me.get("listen"):
+        print("  technitium listens on:", ", ".join(me["listen"]))

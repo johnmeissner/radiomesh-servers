@@ -645,6 +645,10 @@ def main():
                                                 for n in pub_health},
                                       "quorum": publicdns.quorum(mesh),
                                       "reports_from": sorted(reports), **pdns_status},
+                       "fqdn": mesh.fqdn,
+                       "self": {"netbird_ip": self_node.netbird_ip, "lan_ip": self_node.lan_ip,
+                                "public_ip": self_node.public_ip, "mumble_port": self_node.mumble_port,
+                                "lan_cidrs": self_node.lan_cidrs, "listen": listen},
                        "health": {k: {"up": v.up, "rtt_ms": round(v.rtt * 1000, 1)}
                                   for k, v in health.items()},
                        "records": {k: json.loads(v) for k, v in published.items()}}, f)
