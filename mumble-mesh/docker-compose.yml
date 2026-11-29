@@ -1,0 +1,133 @@
+# One copy of this stack runs on every node. Everything runs in containers,
+# NetBird included: the host needs only Docker with compose. Per-node settings
+# live in .env (written by scripts/setup-node.sh); the shared config is
+# config/mesh.yaml, which a new node fetches from its seed on first start.
+#
+# Profiles (COMPOSE_PROFILES in .env; setup enables all three):
+#   netbird  NetBird agent (leave out only if NetBird is already on the host)
+#   dns      Technitium for LAN/NetBird answers (leave out if the host already
+#            runs Technitium; point TECHNITIUM_URL at it)
+#   acme     Let's Encrypt via the Cloudflare API (leave out to manage certs/ by hand)
+name: mumble-mesh
+
+x-agent: &agent
+  build: ./agent
+  image: mumble-mesh-agent:local
+  restart: unless-stopped
+  env_file: .env
+
+services:
+  mumble:
+    image: mumblevoip/mumble-server:${MUMBLE_TAG:-latest}
+    restart: unless-stopped
+    # Wrapper: waits for certs/, installs them for the mumble user, runs the
+    # image's own entrypoint, and hot-reloads TLS (SIGUSR1) on renewal.
+    entrypoint: ["/bin/bash", "/mesh-scripts/mumble-entry.sh"]
+    command: ["/usr/bin/mumble-server"]
+    ports:
+      - "64738:64738/tcp"
+      - "64738:64738/udp"
+    environment:
+      MUMBLE_SUPERUSER_PASSWORD: ${MUMBLE_SUPERUSER_PASSWORD:?set in .env}
+      MUMBLE_CONFIG_SERVER_PASSWORD: ${MUMBLE_SERVER_PASSWORD:-}
+      MUMBLE_CONFIG_REGISTER_NAME: ${MESH_NAME:-radiomesh}-${NODE_NAME}
+      MUMBLE_CONFIG_WELCOMETEXT: '"Connected to <b>${MESH_NAME:-radiomesh}</b> node <b>${NODE_NAME}</b>. Rooms are shared with every node in the mesh."'
+      MUMBLE_CONFIG_USERS: ${MUMBLE_MAX_USERS:-200}
+      # Bridge bots from each peer arrive from that peer's single NetBird IP,
+      # one connection per linked room; the default autoban would ban them.
+      MUMBLE_CONFIG_AUTOBAN_ATTEMPTS: 0
+      # Text bridging: one bot posts a whole room's chat from its node, so the
+      # per-user text rate limit (default 1/s, burst 5) is raised.
+      MUMBLE_CONFIG_MESSAGE_LIMIT: ${MUMBLE_MESSAGE_LIMIT:-10}
+      MUMBLE_CONFIG_MESSAGE_BURST: ${MUMBLE_MESSAGE_BURST:-40}
+      # Copied here from ./certs by mumble-entry.sh. With the acme profile
+      # each node has its own Let's Encrypt cert for mumble.<zone>; without
+      # it, use one shared cert on all nodes (scripts/make-shared-cert.sh).
+      MUMBLE_CONFIG_SSL_CERT: /data/tls/fullchain.pem
+      MUMBLE_CONFIG_SSL_KEY: /data/tls/privkey.pem
+    volumes:
+      - mumble-data:/data
+      - ./certs:/certs:ro
+      - ./scripts/mumble-entry.sh:/mesh-scripts/mumble-entry.sh:ro
+
+  acme:
+    profiles: [acme]
+    image: neilpang/acme.sh:${ACME_TAG:-latest}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/mesh-scripts/acme-run.sh"]
+    env_file: .env
+    volumes:
+      - ./certs:/certs
+      - acme-state:/acme.sh
+      - ./config:/config:ro
+      - ./scripts/acme-run.sh:/mesh-scripts/acme-run.sh:ro
+
+  bridge:
+    <<: *agent
+    command: ["bridge"]
+    depends_on: [mumble, dns-sync]
+    volumes:
+      - ./config:/config:ro
+      - mesh-state:/state:ro       # live member list + rooms, kept by dns-sync
+    environment:
+      LOCAL_MUMBLE_HOST: mumble
+      LOCAL_MUMBLE_PORT: "64738"
+    healthcheck:
+      test: ["CMD", "python", "-m", "meshagent", "healthcheck", "bridge"]
+      interval: 30s
+      start_period: 60s
+
+  dns-sync:
+    <<: *agent
+    command: ["dns-sync"]
+    network_mode: host   # sees NetBird's wt0, probes peers, reaches Technitium on 127.0.0.1
+    volumes:
+      - ./config:/config           # rw: a new node writes the mesh.yaml it fetches from its seed
+      - mesh-state:/state          # members + rooms learned from the mesh
+    environment:
+      LOCAL_MUMBLE_PROBE_HOST: 127.0.0.1
+    healthcheck:
+      test: ["CMD", "python", "-m", "meshagent", "healthcheck", "dns-sync"]
+      interval: 30s
+      start_period: 60s
+
+  technitium:
+    profiles: [dns]
+    image: technitium/dns-server:${TECHNITIUM_TAG:-latest}
+    restart: unless-stopped
+    # Host networking so Technitium sees each client's real source address,
+    # which the Split Horizon answers depend on. dns-sync makes it listen on
+    # port 53 of the NetBird and LAN addresses only (TECHNITIUM_LISTEN), so the
+    # host's own resolver (systemd-resolved on 127.0.0.53) needs no changes.
+    network_mode: host
+    environment:
+      DNS_SERVER_DOMAIN: ${NODE_NAME}-dns
+      DNS_SERVER_ADMIN_PASSWORD: ${TECHNITIUM_PASSWORD:?set in .env}
+      # These two only apply on first start; change later in the web console.
+      DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES: ${TECHNITIUM_WEB_ADDRESSES:-127.0.0.1}
+      DNS_SERVER_RECURSION: UseSpecifiedNetworkACL
+      DNS_SERVER_RECURSION_NETWORK_ACL: 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10
+    volumes:
+      - technitium-config:/etc/dns
+
+  netbird:
+    profiles: [netbird]
+    image: netbirdio/netbird:${NETBIRD_TAG:-latest}
+    restart: unless-stopped
+    network_mode: host   # creates wt0 on the host so every container can use the overlay
+    cap_add: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+    devices:
+      - /dev/net/tun:/dev/net/tun   # userspace WireGuard fallback if the kernel module is missing
+    environment:
+      NB_SETUP_KEY: ${NB_SETUP_KEY:-}
+      NB_MANAGEMENT_URL: ${NB_MANAGEMENT_URL:-https://api.netbird.io:443}
+      NB_HOSTNAME: ${NODE_NAME}
+    volumes:
+      - netbird-client:/var/lib/netbird
+
+volumes:
+  mesh-state:
+  acme-state:
+  mumble-data:
+  technitium-config:
+  netbird-client:

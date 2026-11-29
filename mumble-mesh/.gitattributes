@@ -1,0 +1,9 @@
+# Scripts run inside Linux containers: always LF, even on a Windows checkout.
+* text=auto eol=lf
+*.sh  text eol=lf
+*.py  text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+.env.example text eol=lf
+*.pem binary

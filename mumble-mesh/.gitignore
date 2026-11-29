@@ -1,0 +1,22 @@
+# --- secrets and per-node state: never commit ------------------------------
+.env
+.env.tmp
+deploy.env
+deploy.env.tmp
+# config/mesh.yaml on a node (fetched from a seed / generated)
+config/
+certs/*
+!certs/.gitkeep
+
+# --- Python / tooling --------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# --- editors / OS --------------------------------------------------------------
+.DS_Store
+*.swp
+.idea/
+.vscode/

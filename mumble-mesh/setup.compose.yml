@@ -1,0 +1,29 @@
+# Setup tool: writes this node's .env. Runs in a container so the host needs
+# nothing but Docker.  Usually called through scripts/setup-node.sh or
+# scripts/deploy.sh:
+#   docker compose -f setup.compose.yml run --rm setup --name rn4 --seed 100.92.10.1
+name: mumble-mesh-setup
+services:
+  setup:
+    build: ./agent
+    image: mumble-mesh-agent:local
+    entrypoint: ["python", "-m", "meshagent", "setup"]
+    volumes:
+      - ./:/work
+    environment:
+      WORK: /work
+      HOST_UID: ${HOST_UID:-0}
+      HOST_GID: ${HOST_GID:-0}
+      # secrets passed through from the calling shell, if set
+      MESH_SECRET: ${MESH_SECRET:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:-}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY:-}
+      CLOUDFLARE_EMAIL: ${CLOUDFLARE_EMAIL:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      ACME_SERVER: ${ACME_SERVER:-}
+      MUMBLE_SERVER_PASSWORD: ${MUMBLE_SERVER_PASSWORD:-}
+      NB_SETUP_KEY: ${NB_SETUP_KEY:-}
+      NB_MANAGEMENT_URL: ${NB_MANAGEMENT_URL:-}
+      NETBIRD_API_TOKEN: ${NETBIRD_API_TOKEN:-}
+      NETBIRD_API_URL: ${NETBIRD_API_URL:-}

@@ -1,0 +1,66 @@
+# Copy to mesh.yaml on the first node. New nodes fetch it from their seed
+# (scripts/setup-node.sh), so it stays identical everywhere.
+
+mesh:
+  # The one name every client uses.
+  fqdn: mumble.radiomesh.me
+  # Local Technitium zone for LAN/NetBird answers. Each node gets its own
+  # standalone mumble.radiomesh.me zone (every node answers differently, so
+  # keep it out of any Technitium cluster/catalog/zone transfer). It overrides
+  # the public Cloudflare record for your sites; radiomesh.me is left alone.
+  zone: mumble.radiomesh.me
+  ttl: 30                       # seconds, for the Technitium answers
+  netbird_cidr: 100.64.0.0/10   # NetBird's default overlay range
+  per_node_records: true        # also publish rn1.mumble.radiomesh.me etc.
+  status_port: 7380             # agent API between nodes (gossip, votes), NetBird only
+  bitrate: 40000                # Opus bitrate of relayed audio, bit/s
+
+# Self-healing public DNS in Cloudflare (credentials: CLOUDFLARE_* in .env).
+# Every node checks every public node's public address on 64738 and shares
+# what it sees over NetBird (TCP status_port). A public node adds its own
+# A record for mumble.radiomesh.me once a MAJORITY of nodes can reach it; any
+# node removes a record once a majority can't. A-records whose IP belongs to
+# a mesh node are managed (yours included); other records are left alone, and
+# the last record is never deleted. Set enabled: false to manage it by hand.
+public_dns:
+  enabled: true
+  zone: radiomesh.me
+  ttl: 60          # Cloudflare's minimum for DNS-only records
+  interval: 30     # seconds between Cloudflare checks per node
+
+# NetBird DNS: a nameserver group in your NetBird account that forwards
+# radiomesh.me (mumble.radiomesh.me included) to the nodes' Technitium over
+# NetBird. Kept up to date automatically (credentials: NETBIRD_API_TOKEN):
+# the best (by node priority) 1-3 nodes whose Technitium answers; dead ones
+# are swapped out, new nodes added, forgotten ones dropped. Never emptied.
+netbird_dns:
+  enabled: true
+  name: radiomesh               # nameserver group name in NetBird (max 40 chars)
+  domains: [radiomesh.me]       # match domains forwarded to Technitium
+  groups: [All]                 # NetBird peer groups that use it
+  max_nameservers: 3            # NetBird allows up to 3
+  interval: 30                  # seconds between checks
+
+# Let's Encrypt (acme profile) validates with TXT records written straight
+# into Cloudflare. challenge_alias is only for setups where the name is
+# delegated away from Cloudflare; leave it empty here.
+acme:
+  challenge_alias: ""
+
+# Starting rooms (used once, to seed the shared room list). After that, change
+# rooms from any node with:  docker compose exec dns-sync python -m meshagent rooms ...
+# linked: true (default) = one shared room across every node.
+# linked: false = exists on every node, but each node's copy stays local.
+channels:
+  - name: Local
+    linked: false
+  - name: Radio
+  - name: Trunk
+  - name: All Call
+  - name: Crivitz
+  - name: De Pere
+
+# Nodes are NOT listed here: each node describes itself in its own .env and
+# joins through a seed (MESH_SEEDS), so adding a node never touches the others.
+# `docker compose exec dns-sync python -m meshagent members` shows who's in.
+# (A static `nodes:` list still works, as a fallback, if you prefer one.)
