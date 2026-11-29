@@ -138,24 +138,10 @@ def _self_test(st: dict):
               "- (NODE_LAN_CIDRS is empty)")
 
 
-def mumble_ping(ip: str, port: int = 64738, timeout: float = 2.0):
-    """Mumble's UDP ping (what client server lists use for 'online' and user
-    counts). Returns (users, max_users) or None if there's no answer."""
-    import os
-    import socket
-    import struct
 
-    ident = os.urandom(8)
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.settimeout(timeout)
-    try:
-        s.sendto(b"\0\0\0\0" + ident, (ip, port))
-        data, _ = s.recvfrom(64)
-        if len(data) >= 24 and data[4:12] == ident:
-            users, max_users = struct.unpack(">II", data[12:20])
-            return users, max_users
-    except OSError:
-        pass
-    finally:
-        s.close()
-    return None
+def mumble_ping(ip: str, port: int = 64738, timeout: float = 2.0):
+    """(users, max_users) from Mumble's UDP ping, or None."""
+    from .dns_sync import mumble_ping as ping
+
+    got = ping(ip, port, timeout)
+    return None if got is None else got[1:]

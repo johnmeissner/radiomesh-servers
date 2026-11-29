@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -70,8 +71,36 @@ class Health:
         return False if self.fails >= 3 else None
 
 
+def mumble_ping(host: str, port: int = 64738, timeout: float = 1.5):
+    """Mumble's UDP ping (what client server lists use). Returns
+    (rtt_seconds, users, max_users), or None if there's no answer."""
+    ident = os.urandom(8)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    t0 = time.monotonic()
+    try:
+        s.sendto(b"\0\0\0\0" + ident, (host, port))
+        while True:
+            data, _ = s.recvfrom(64)
+            if len(data) >= 24 and data[4:12] == ident:
+                users, max_users = struct.unpack(">II", data[12:20])
+                return time.monotonic() - t0, users, max_users
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
 def probe(host: str, port: int, timeout: float = 2.0) -> float | None:
-    """TCP connect time to a Mumble server, or None if unreachable."""
+    """Is a Mumble server up? Returns the round-trip time, or None.
+
+    Uses the UDP ping first: Mumble answers it without logging anything. Only
+    if that gets no answer (UDP filtered somewhere) does it fall back to a TCP
+    connect, which the server logs as a connection that was opened and closed.
+    """
+    got = mumble_ping(host, port, timeout=min(timeout, 1.5))
+    if got is not None:
+        return got[0]
     t0 = time.monotonic()
     try:
         with socket.create_connection((host, port), timeout=timeout):
