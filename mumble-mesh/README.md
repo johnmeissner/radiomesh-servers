@@ -297,7 +297,12 @@ Technitium only serves your LANs and NetBird, so **don't** open 53 to the intern
 The web console listens only on `TECHNITIUM_WEB_ADDRESSES` (default `127.0.0.1`).
 Recursion is limited to loopback, RFC1918 and NetBird ranges.
 
-Public nodes need TCP+UDP 64738 open to the internet.
+Mumble also uses host networking, so LAN, NetBird and internet clients reach port 64738
+directly instead of through Docker's port forwarding. That forwarding can be filtered for
+LAN traffic even when NetBird traffic gets through. As a result, the host's own firewall
+applies to Mumble. If ufw or firewalld is active, allow it, for example
+`sudo ufw allow 64738` (TCP and UDP). Public nodes need TCP+UDP 64738 open to the
+internet; LAN-only nodes need it open on the LAN.
 
 ### 5. Start
 
@@ -427,6 +432,13 @@ cover it.
   `scripts/setup-node.sh --name rn1 --first … --up` on the node, or `scripts/deploy.sh`
   from your workstation. If `.env` exists, run `docker compose` as the same user that
   ran setup, because the file is mode 600.
+* **LAN clients can't reach Mumble or DNS on the LAN IP, but NetBird works**: run
+  `docker compose exec dns-sync python -m meshagent status`. If its self-test passes on
+  the LAN line, the services are listening and something in between blocks the
+  traffic: the host firewall (allow 53 and 64738), or Docker's own networks overlapping
+  the LAN. If the LAN IP is in 172.17–172.31, check `ip route get <client IP>`, and if it
+  shows `docker0`/`br-…`, move Docker's ranges with `bip` and `default-address-pools` in
+  `/etc/docker/daemon.json`.
 * **dns-sync log says `waiting for NetBird (wt0)`**: the NetBird container hasn't joined.
   Check `docker compose logs netbird`; usually `NB_SETUP_KEY` is empty or expired.
 * **A new node says `waiting for a seed … to hand over mesh.yaml`**: it can't reach the

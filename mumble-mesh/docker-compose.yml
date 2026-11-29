@@ -24,9 +24,11 @@ services:
     # image's own entrypoint, and hot-reloads TLS (SIGUSR1) on renewal.
     entrypoint: ["/bin/bash", "/mesh-scripts/mumble-entry.sh"]
     command: ["/usr/bin/mumble-server"]
-    ports:
-      - "64738:64738/tcp"
-      - "64738:64738/udp"
+    # Host networking: clients on the LAN, NetBird and the internet reach
+    # 64738 directly, not through Docker's port forwarding (which host
+    # firewall rules, including NetBird's, can filter for LAN traffic).
+    # The host firewall (ufw/firewalld) now applies: allow 64738 tcp+udp.
+    network_mode: host
     environment:
       MUMBLE_SUPERUSER_PASSWORD: ${MUMBLE_SUPERUSER_PASSWORD:?no .env here - run scripts/setup-node.sh first, see README Quick start}
       MUMBLE_CONFIG_SERVER_PASSWORD: ${MUMBLE_SERVER_PASSWORD:-}
@@ -66,11 +68,12 @@ services:
     <<: *agent
     command: ["bridge"]
     depends_on: [mumble, dns-sync]
+    network_mode: host   # reaches the local Mumble on 127.0.0.1 and peers over NetBird
     volumes:
       - ./config:/config:ro
       - mesh-state:/state:ro       # live member list + rooms, kept by dns-sync
     environment:
-      LOCAL_MUMBLE_HOST: mumble
+      LOCAL_MUMBLE_HOST: 127.0.0.1
       LOCAL_MUMBLE_PORT: "64738"
     healthcheck:
       test: ["CMD", "python", "-m", "meshagent", "healthcheck", "bridge"]
