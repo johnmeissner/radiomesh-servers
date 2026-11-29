@@ -277,7 +277,7 @@ same certificate on every node. `make-shared-cert.sh` runs openssl in a containe
 
 ```bash
 scripts/make-shared-cert.sh mumble.radiomesh.me   # self-signed; each client accepts it once
-scripts/push-certs.sh root /opt/mumble-mesh       # copies certs/ to every peer over NetBird
+scripts/push-certs.sh root /opt/radiomesh-servers/mumble-mesh   # copies certs/ to every peer over NetBird
 ```
 
 Either way, Mumble reads `certs/fullchain.pem` + `certs/privkey.pem`, and replacing
