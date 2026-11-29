@@ -44,8 +44,22 @@ PREBUFFER = FRAME_BYTES * 2               # 40 ms jitter buffer before playout
 MAX_BUFFER = FRAME_BYTES * 15             # drop audio older than 300 ms
 IDLE_AFTER = 0.25                         # seconds without audio = speaker stopped
 CONNECT_TIMEOUT = float(os.environ.get("BRIDGE_CONNECT_TIMEOUT", "30"))  # handshake + server sync
+# "last heard" in the bridge bots' comments
+HEARD_MIN = float(os.environ.get("LAST_HEARD_MIN_SECONDS", "1.0"))   # shorter key-ups are skipped
+HEARD_GAP = float(os.environ.get("LAST_HEARD_MERGE_SECONDS", "2.0"))  # pauses shorter than this = same transmission
+HEARD_KEEP = int(os.environ.get("LAST_HEARD_ENTRIES", "5"))
 TEXT_PER_TICK = 4                         # text messages per peer per second (server limit raised to match)
 TEXT_MAX_AGE = 120                        # seconds; older queued chat is dropped
+
+
+def _clock(wall: float) -> str:
+    """Local wall-clock time (container TZ) with the zone, e.g. 16:05:12 CST."""
+    return time.strftime("%H:%M:%S %Z", time.localtime(wall)).strip()
+
+
+def _dur(seconds: float) -> str:
+    s = int(round(seconds))
+    return f"{s // 60}:{s % 60:02d}"
 
 
 def find_channel(m, name: str):
@@ -153,6 +167,8 @@ class ChannelLink:
         self.active: dict[int, bool] = {}
         self.last_audio: dict[int, float] = {}
         self.local_names: list[str] = []
+        self.talking: dict[int, list] = {}   # session -> [name, wall_start, mono_start, mono_last]
+        self.heard: collections.deque = collections.deque(maxlen=HEARD_KEEP)  # (name, wall_start, seconds)
         self.frames_out = 0
         self.texts_out = 0
 
@@ -215,13 +231,40 @@ class ChannelLink:
             with self.lock:
                 self.local_names = names
 
+    def _finish_talks(self):
+        """Close transmissions that have been silent for HEARD_GAP; log the real ones."""
+        now = time.monotonic()
+        with self.lock:
+            for sid, (name, wall, start, last) in list(self.talking.items()):
+                if now - last >= HEARD_GAP:
+                    del self.talking[sid]
+                    seconds = last - start + FRAME_MS / 1000
+                    if seconds >= HEARD_MIN:
+                        self.heard.appendleft((name, wall, seconds))
+
+    def comment_html(self) -> str:
+        with self.lock:
+            names = list(self.local_names)
+            now = time.monotonic()
+            on_air = [t[0] for t in self.talking.values() if t[3] - t[2] >= HEARD_MIN and now - t[3] < HEARD_GAP]
+            heard = list(self.heard)
+        esc = html.escape
+        lines = [f"Linked from <b>{esc(self.me)}</b>: " + (", ".join(map(esc, names)) if names else "<i>nobody</i>")]
+        if on_air:
+            lines.append("<b>On air:</b> " + ", ".join(map(esc, sorted(set(on_air)))))
+        if heard:
+            name, wall, secs = heard[0]
+            lines.append(f"<b>Last heard:</b> {esc(name)}, {_clock(wall)} ({_dur(secs)})")
+            if len(heard) > 1:
+                lines.append("<small>Earlier: " + " · ".join(
+                    f"{esc(n)} {_clock(w)} ({_dur(d)})" for n, w, d in heard[1:]) + "</small>")
+        return "<br>".join(lines)
+
     def _tx_tick(self, m, client=None):
         self._join(m, listen_only=False)
         if client is not None and client.outbox:
             self._send_text(m, client)
-        with self.lock:
-            names = list(self.local_names)
-        text = (f"Linked from <b>{self.me}</b>: " + (", ".join(names) if names else "<i>nobody</i>"))
+        text = self.comment_html()
         if self._comment.get(id(m)) != text and m.users.myself is not None:
             m.users.myself.comment(text)
             self._comment[id(m)] = text
@@ -263,6 +306,7 @@ class ChannelLink:
             client.outbox.popleft()
 
     def tick(self):
+        self._finish_talks()
         self.rx.tick()
         for c in list(self.tx.values()):
             c.tick()
@@ -273,7 +317,13 @@ class ChannelLink:
         if name.startswith(LINK_PREFIX):
             return  # audio relayed in from another node: never re-relay
         sid = user["session"]
+        now = time.monotonic()
         with self.lock:
+            t = self.talking.get(sid)
+            if t is None:
+                self.talking[sid] = [name, time.time(), now, now]
+            else:
+                t[3] = now
             buf = self.buffers.setdefault(sid, bytearray())
             buf.extend(chunk.pcm)
             if len(buf) > MAX_BUFFER:
@@ -340,6 +390,7 @@ class ChannelLink:
             "local_users": self.local_names,
             "frames_out": self.frames_out,
             "texts_out": self.texts_out,
+            "last_heard": [{"name": n, "at": w, "seconds": round(d, 1)} for n, w, d in list(self.heard)],
         }
 
 

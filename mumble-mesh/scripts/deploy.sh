@@ -90,7 +90,7 @@ for a in "$@"; do args="$args $(q "$a")"; done
 {
   for v in MESH_SECRET CLOUDFLARE_API_TOKEN CLOUDFLARE_ZONE_ID CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL \
            ACME_EMAIL ACME_SERVER MUMBLE_SERVER_PASSWORD NB_SETUP_KEY NB_MANAGEMENT_URL \
-           NETBIRD_API_TOKEN NETBIRD_API_URL; do
+           NETBIRD_API_TOKEN NETBIRD_API_URL TZ; do
     eval "val=\${$v:-}"
     [ -n "$val" ] && printf 'export %s=%s\n' "$v" "$(q "$val")"
   done

@@ -121,6 +121,20 @@ and never echoes back. Chat in local rooms stays local. One bot carries a whole 
 from its node, so the servers' text rate limit is raised to 10/s with bursts of 40
 (`MUMBLE_MESSAGE_LIMIT` / `MUMBLE_MESSAGE_BURST`).
 
+**Who's talking.** Remote speakers come through as the bridge bot, so each bot's comment
+(tap or hover over `[link]rn1.radio`) shows who is talking on that node and who talked last:
+
+> Linked from **rn1**: alice, bob
+> **On air:** alice
+> **Last heard:** carol, 16:05:12 CST (0:07)
+> Earlier: bob 16:03:40 CST (0:12) · alice 15:58:02 CST (0:03)
+
+It's a comment, not chat, so it makes no notification sounds. Key-ups shorter than a
+second are skipped, and pauses under 2 seconds by the same person count as one
+transmission. The last 5 transmissions are kept. Times use `TZ` from `.env` (for
+example `America/Chicago`). Tune it with `LAST_HEARD_MIN_SECONDS`,
+`LAST_HEARD_MERGE_SECONDS` and `LAST_HEARD_ENTRIES`.
+
 Rooms are a **shared list** that every node keeps in step. Change it from any node and
 every node applies the change live, within about a minute: it creates, renames or
 deletes the channel and starts or stops the bridge links. No restarts and no editing
@@ -432,6 +446,7 @@ cover it.
   bash tests/test_deploy.sh          # deploy.sh + setup container with stand-in ssh/docker
   python tests/test_membership.py
   bash tests/start-test-servers.sh /tmp/mt && python tests/test_bridge.py && python tests/test_text_bridge.py
+  python tests/test_last_heard.py    # "on air" / "last heard" in the bots' comments
   python tests/test_dns.py && python tests/test_technitium_client.py
   python tests/test_public_dns.py    # vote rules + 3 live dns-sync agents vs a fake Cloudflare
   python tests/test_netbird_dns.py   # forwarder group rules + live agents vs a fake NetBird API

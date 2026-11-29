@@ -74,6 +74,7 @@ services:
       - mesh-state:/state:ro       # live member list + rooms, kept by dns-sync
     environment:
       LOCAL_MUMBLE_HOST: 127.0.0.1
+      TZ: ${TZ:-UTC}   # times in the bots' "last heard" comments
       LOCAL_MUMBLE_PORT: "64738"
     healthcheck:
       test: ["CMD", "python", "-m", "meshagent", "healthcheck", "bridge"]

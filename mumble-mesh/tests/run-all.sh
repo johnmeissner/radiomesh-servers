@@ -27,6 +27,7 @@ bash tests/start-test-servers.sh /tmp/mt >/dev/null 2>&1 || { echo "  could not 
 run audio-bridge      python3 -W ignore tests/test_bridge.py
 run text-bridge       python3 -W ignore tests/test_text_bridge.py
 run slow-server       python3 -W ignore tests/test_slow_server.py
+run last-heard        python3 -W ignore tests/test_last_heard.py
 for n in a b c; do kill "$(cat /tmp/mt/$n.pid)" 2>/dev/null; done
 run grow-mesh         python3 -W ignore tests/test_grow_mesh.py
 run shared-rooms      python3 -W ignore tests/test_shared_rooms.py
