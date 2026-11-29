@@ -22,7 +22,7 @@ cat > "$T/bin/ssh" <<EOF
 #!/usr/bin/env bash
 host=\${1#*@}; shift
 root="$T/hosts/\$host"; mkdir -p "\$root"
-cmd="\$*"; cmd=\${cmd//\/opt\/mumble-mesh/\$root\/opt\/mumble-mesh}
+cmd="\$*"; cmd=\${cmd//\/opt\//\$root\/opt\/}; cmd=\${cmd//\'\/opt\'/\'\$root\/opt\'}
 PATH="$T/bin:/usr/bin:/bin" exec bash -c "\$cmd"
 EOF
 # docker: 'run -v DIR:/w busybox ...' runs the command against DIR;
@@ -30,11 +30,16 @@ EOF
 cat > "$T/bin/docker" <<EOF
 #!/usr/bin/env bash
 if [[ \$1 == run ]]; then
-  shift; vol=""
-  while [[ \$1 == -* ]]; do [[ \$1 == -v ]] && { vol=\$2; shift; }; shift; done
-  shift  # image
-  src=\${vol%:/w}; src=\${src//\\'/}; mkdir -p "\$src"
-  args=("\${@//\/w/\$src}")
+  shift; vols=()
+  while [[ \$1 == -* ]]; do [[ \$1 == -v ]] && { vols+=("\$2"); shift; }; [[ \$1 == -w ]] && shift; shift; done
+  img=\$1; shift
+  args=()
+  for a in "\$@"; do
+    for v in "\${vols[@]}"; do src=\${v%:*}; dst=\${v##*:}; mkdir -p "\$src"
+      if [[ \$a == "\$dst" ]]; then a=\$src; else a=\${a//"\$dst/"/"\$src/"}; fi; done
+    args+=("\$a")
+  done
+  [[ \$img == alpine/git ]] && exec git "\${args[@]}"
   exec "\${args[@]}"
 fi
 if [[ \$1 == compose ]]; then
@@ -103,6 +108,22 @@ echo "--- refusals"
 check "setup won't overwrite an existing .env without --force" 'grep -q "already exists" $T/dup.out'
 (cd "$T/ws" && WORK=$T/ws MESH_SECRET= PYTHONPATH=$T/ws/agent python3 -m meshagent setup --name rn9 --seed 127.0.1.1) > "$T/nosecret.out" 2>&1
 check "a joining node needs the mesh secret" 'grep -q "MESH_SECRET must be set" $T/nosecret.out'
+
+echo "--- git mode: deploy from a git checkout, then update after a push"
+git clone -q --bare "$(git -C "$ROOT" rev-parse --show-toplevel)" "$T/origin.git"
+git clone -q "$T/origin.git" "$T/ws2"
+cp "$T/ws/deploy.env" "$T/ws2/mumble-mesh/deploy.env"
+(cd "$T/ws2/mumble-mesh" && sh scripts/deploy.sh root@host7 --name rn7 --seed 127.0.1.1 --netbird-ip 127.0.1.7) > "$T/rn7.out" 2>&1
+H7="$T/hosts/host7/opt/ws2"
+check "node got its own git clone of the remote" '[[ -d $H7/.git ]] && git -C $H7 remote get-url origin | grep -q origin.git'
+check "setup ran in the clone's mumble-mesh folder" 'grep -q "^NODE_NAME=rn7$" $H7/mumble-mesh/.env && grep -q "compose up -d --build (in $H7/mumble-mesh)" $T/docker.log'
+check "clone is clean (.env/config ignored, nothing to commit)" '[[ -z $(git -C $H7 status --porcelain) ]]'
+env_before=$(sha256sum "$H7/mumble-mesh/.env")
+(cd "$T/ws2" && echo "update marker" >> mumble-mesh/README.md && git -c user.name=t -c user.email=t@t commit -qam "test change" && git push -q)
+(cd "$T/ws2/mumble-mesh" && REMOTE_DIR=/opt/ws2/mumble-mesh PAUSE=0 sh scripts/update-remote.sh root@host7) > "$T/upd.out" 2>&1
+check "update-remote pulled the new commit onto the node" 'tail -1 $H7/mumble-mesh/README.md | grep -q "update marker"'
+check "update kept the node's .env" '[[ "$(sha256sum $H7/mumble-mesh/.env)" == "$env_before" ]]'
+check "update rebuilt and restarted" '[[ $(grep -c "compose up -d --build --remove-orphans (in $H7/mumble-mesh)" $T/docker.log) -ge 1 ]]'
 
 kill $agents 2>/dev/null
 echo "logs: $T"

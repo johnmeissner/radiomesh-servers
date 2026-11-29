@@ -184,7 +184,9 @@ scripts/deploy.sh root@node3 --name rn3 --seed 100.92.10.1 \
 
 What each deploy does:
 
-* It streams the project to `/opt/mumble-mesh`, unpacked by a throwaway container.
+* It has the node clone this repo from GitHub into `/opt/radiomesh-servers`, using a
+  throwaway git container. Push your commits first. `DEPLOY_METHOD=copy` streams the files
+  instead.
 * It runs setup in a container, which writes that node's `.env` with its own random
   passwords.
 * It runs `docker compose up -d --build`.
@@ -209,7 +211,7 @@ Check from any node: `docker compose exec dns-sync python -m meshagent status`.
 a USB stick, or `docker run --rm -v /opt:/o alpine/git clone <repo> /o/mumble-mesh`). Then:
 
 ```bash
-cd /opt/mumble-mesh
+cd /opt/radiomesh-servers/mumble-mesh
 NB_SETUP_KEY=… CLOUDFLARE_API_TOKEN=… ACME_EMAIL=… scripts/setup-node.sh --name rn1 --first --up
 MESH_SECRET=… NB_SETUP_KEY=… CLOUDFLARE_API_TOKEN=… scripts/setup-node.sh --name rn4 --seed 100.92.10.2 --up
 ```
@@ -348,11 +350,52 @@ Watch it with `docker compose logs -f dns-sync | grep -i netbird`. Set
 > Keep the local `mumble.radiomesh.me` zone **out** of any Technitium cluster, catalog
 > zone or zone transfer. Each node's copy answers differently on purpose.
 
+## Updating nodes
+
+A node's state is never part of an update. That covers `.env` (identity, passwords),
+`config/` (shared config) and the Docker volumes: NetBird identity, Mumble database,
+certificates, members and rooms. Updating swaps the code and restarts what changed.
+It doesn't re-deploy, and nodes keep their NetBird IPs, users and certificates.
+
+Nodes deployed from this git repo are git checkouts in `/opt/radiomesh-servers`.
+Commit and push a change, then:
+
+```bash
+# from your workstation, one node at a time (stops at the first failure):
+scripts/update-remote.sh root@node1 root@node2 root@node3
+
+# or on a node:
+cd /opt/radiomesh-servers/mumble-mesh && scripts/update.sh
+```
+
+`update.sh` uses the host's git if there is one, otherwise git in a container, so
+nodes still need only Docker.
+
+### Moving nodes deployed before the git repo
+
+Nodes deployed earlier have a plain copy in `/opt/mumble-mesh`. Move each one to a
+checkout once, one node at a time. The Compose project name is fixed (`mumble-mesh`),
+so the new folder picks up the same volumes:
+
+```bash
+sudo docker run --rm -v /opt:/o alpine/git clone https://github.com/johnmeissner/radiomesh-servers /o/radiomesh-servers
+sudo cp -a /opt/mumble-mesh/.env /opt/mumble-mesh/config /opt/mumble-mesh/certs /opt/radiomesh-servers/mumble-mesh/
+cd /opt/mumble-mesh && sudo docker compose down         # containers only; volumes stay
+cd /opt/radiomesh-servers/mumble-mesh && sudo docker compose up -d --build
+sudo docker compose exec dns-sync python -m meshagent status   # same members, rooms, NetBird IP
+```
+
+Once that node looks right, delete `/opt/mumble-mesh` or keep it as a backup. If an old
+node has `mesh.yaml` at the top level instead of `config/mesh.yaml`, copy it to
+`config/mesh.yaml` in the new folder. From then on, `update-remote.sh` and `update.sh`
+cover it.
+
 ## Operating
 
 * `docker compose exec dns-sync python -m meshagent members`: who is in the mesh.
 * `scripts/status.sh` (or `docker compose exec dns-sync python -m meshagent status`):
   members, peer health/RTT, votes, rooms, and bridge links per room.
+* **Update the code:** `scripts/update-remote.sh root@node1 root@node2 …` (see *Updating nodes*).
 * **Add a node:** `scripts/deploy.sh <host> --name rnN --seed <any node's NetBird IP> …`.
   Nothing else to do: the other nodes pick it up within a minute.
 * **Retire a node:** stop it (`docker compose down` there), then on any other node run

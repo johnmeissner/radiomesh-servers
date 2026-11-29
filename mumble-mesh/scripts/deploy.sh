@@ -10,12 +10,36 @@
 #
 # Everything after the host goes to the setup container (scripts/setup-node.sh --help).
 # Secrets come from ./deploy.env here (see deploy.env.example); --first generates
-# MESH_SECRET and saves it there. Needs ssh and tar on this machine.
+# MESH_SECRET and saves it there. Needs ssh (and tar) on this machine.
+#
+# If this folder is a git checkout with a remote, the node gets its own git
+# clone of that remote (made by a throwaway container, so the node still needs
+# only Docker), and later updates are `scripts/update.sh` on the node or
+# `scripts/update-remote.sh <host>...` from here. Push your commits first.
+# DEPLOY_METHOD=copy streams the files instead (no git on the node).
 set -eu
 cd "$(dirname "$0")/.."
-[ $# -ge 2 ] || { sed -n '2,14p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,20p' "$0"; exit 1; }
 target=$1; shift
-REMOTE_DIR=${REMOTE_DIR:-/opt/mumble-mesh}
+
+# --- where the code comes from ------------------------------------------------
+GIT_URL=${GIT_URL:-$(git remote get-url origin 2>/dev/null || true)}
+case "$GIT_URL" in  # nodes clone over https (works for public repos without keys)
+  git@*:*) host_path=${GIT_URL#git@}; GIT_URL="https://${host_path%%:*}/${host_path#*:}" ;;
+esac
+METHOD=${DEPLOY_METHOD:-$( [ -n "$GIT_URL" ] && echo git || echo copy )}
+if [ "$METHOD" = git ]; then
+  CHECKOUT=${CHECKOUT_DIR:-/opt/$(basename "$(git rev-parse --show-toplevel)")}
+  sub=$(git rev-parse --show-prefix); sub=${sub%/}
+  REMOTE_DIR=${REMOTE_DIR:-$CHECKOUT${sub:+/$sub}}
+  BRANCH=$(git rev-parse --abbrev-ref HEAD)
+  if [ -n "$(git status --porcelain -- . ':!mesh.yaml' 2>/dev/null)" ] || \
+     [ "$(git rev-list --count "@{u}..HEAD" 2>/dev/null || echo 0)" != 0 ]; then
+    echo "note: uncommitted or unpushed changes here are NOT deployed (the node clones $GIT_URL $BRANCH)" >&2
+  fi
+else
+  REMOTE_DIR=${REMOTE_DIR:-/opt/mumble-mesh}
+fi
 
 [ -e deploy.env ] || { cp deploy.env.example deploy.env; chmod 600 deploy.env; }
 set -a; . ./deploy.env; set +a
@@ -40,10 +64,17 @@ q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # POSIX sin
 # needs no tar/rsync of its own.
 unpack="docker run --rm -i -v $(q "$REMOTE_DIR"):/w busybox"
 
-echo "==> copying project to $target:$REMOTE_DIR"
-tar -cf - --exclude=./.git --exclude=./.env --exclude='./deploy.env*' --exclude='./certs/*.pem' \
-    --exclude=./config --exclude=./mesh.yaml --exclude='*/__pycache__' . \
-  | ssh "$target" "$unpack tar -xf - -C /w"
+if [ "$METHOD" = git ]; then
+  echo "==> cloning $GIT_URL ($BRANCH) to $target:$CHECKOUT"
+  parent=$(dirname "$CHECKOUT"); leaf=$(basename "$CHECKOUT")
+  ssh "$target" "if [ -d $(q "$CHECKOUT/.git") ]; then echo '    (already cloned there; leaving it as it is)'; else \
+docker run --rm -v $(q "$parent"):/o alpine/git clone -q -b $(q "$BRANCH") $(q "$GIT_URL") $(q "/o/$leaf"); fi"
+else
+  echo "==> copying project to $target:$REMOTE_DIR"
+  tar -cf - --exclude=./.git --exclude=./.env --exclude='./deploy.env*' --exclude='./certs/*.pem' \
+      --exclude=./config --exclude=./mesh.yaml --exclude='*/__pycache__' . \
+    | ssh "$target" "$unpack tar -xf - -C /w"
+fi
 if [ "$first" -eq 1 ]; then
   src=""
   [ -e config/mesh.yaml ] && src=config/mesh.yaml
